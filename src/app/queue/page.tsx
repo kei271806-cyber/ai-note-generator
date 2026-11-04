@@ -25,6 +25,7 @@ export default function QueuePage() {
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [refilling, setRefilling]   = useState(false)
   const [refillLog, setRefillLog]   = useState<string[] | null>(null)
+  const [fetchingNews, setFetchingNews] = useState(false)
   const [aiNewsStats, setAiNewsStats] = useState<{ approved: number; rejected: number; ready: boolean; approvedReady: boolean; rejectedReady: boolean } | null>(null)
 
   const MANUAL_SOURCE_TYPES = 'memo,dev_log,insight,failure'
@@ -106,6 +107,26 @@ export default function QueuePage() {
     }
   }
 
+  const handleNewsFetch = async () => {
+    setFetchingNews(true)
+    setRefillLog(['AIニュース取得中...'])
+    try {
+      const res = await fetch('/api/news/fetch', { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok) {
+        setRefillLog([`エラー: ${data.error ?? `HTTP ${res.status}`}`])
+      } else {
+        setRefillLog([...(data.log ?? []), `ニュース保存数: ${data.saved ?? 0}`])
+      }
+      fetchPosts(filter)
+      fetchAiNewsStats()
+    } catch (e) {
+      setRefillLog([`エラー: ${e instanceof Error ? e.message : '不明'}`])
+    } finally {
+      setFetchingNews(false)
+    }
+  }
+
   const handleStatusChange = async (post: XPost, status: PostStatus) => {
     await fetch(`/api/posts/${post.notion_page_id}`, {
       method: 'PATCH',
@@ -120,6 +141,22 @@ export default function QueuePage() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
         <h1 style={{ fontSize: '1.5rem', fontWeight: 700, margin: 0 }}>投稿Queue</h1>
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <button
+            onClick={handleNewsFetch}
+            disabled={fetchingNews}
+            style={{
+              padding: '0.25rem 0.75rem',
+              borderRadius: 6,
+              border: '1px solid #111827',
+              cursor: fetchingNews ? 'not-allowed' : 'pointer',
+              fontSize: '0.875rem',
+              fontWeight: 600,
+              background: fetchingNews ? '#e5e7eb' : '#fff',
+              color: fetchingNews ? '#6b7280' : '#111827',
+            }}
+          >
+            {fetchingNews ? '取得中...' : '📰 ニュース取得'}
+          </button>
           <button
             onClick={handleRefill}
             disabled={refilling}

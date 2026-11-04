@@ -94,6 +94,7 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
       log.push(`[${source.name}] ${items.length}件（直近3日）`)
 
       for (const item of items) {
+        try {
         const sourceId = item.link
 
         if (await existsBySourceId(sourceId)) {
@@ -134,6 +135,10 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
 
         log.push(`  ✓ 保存: ${title.slice(0, 40)}`)
         saved++
+        } catch (itemErr) {
+          const m = itemErr instanceof Error ? itemErr.message : String(itemErr)
+          log.push(`  ✗ 生成/保存エラー: ${cleanTitle(item.title).slice(0, 40)} — ${m}`)
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -141,5 +146,6 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
     }
   }
 
+  console.log('[news] saved=' + saved + '\n' + log.join('\n'))
   return { saved, log }
 }
