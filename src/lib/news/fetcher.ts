@@ -19,6 +19,11 @@ const NEWS_SOURCES = [
   },
 ]
 
+// Gemini無料枠（5回/分）に収めるため、1回の実行で新規生成するのは最大この件数まで
+const MAX_NEW_PER_RUN = 3
+// Vercel の maxDuration(300秒) より前に打ち切る
+const TIME_BUDGET_MS = 240_000
+
 interface RSSItem {
   title: string
   link: string
@@ -72,8 +77,13 @@ function isRecent(pubDate: string, days = 3): boolean {
 export async function runNewsFetchWorker(): Promise<{ saved: number; log: string[] }> {
   const log: string[] = []
   let saved = 0
+  const startedAt = Date.now()
 
   for (const source of NEWS_SOURCES) {
+    if (saved >= MAX_NEW_PER_RUN) {
+      log.push(`[${source.name}] スキップ（今回の上限${MAX_NEW_PER_RUN}件に到達）`)
+      continue
+    }
     log.push(`[${source.name}] 取得中...`)
 
     try {
@@ -94,6 +104,11 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
       log.push(`[${source.name}] ${items.length}件（直近3日）`)
 
       for (const item of items) {
+        if (saved >= MAX_NEW_PER_RUN) break
+        if (Date.now() - startedAt > TIME_BUDGET_MS) {
+          log.push('  時間切れのため残りは次回に回します')
+          break
+        }
         try {
         const sourceId = item.link
 
@@ -105,10 +120,9 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
         const title = cleanTitle(item.title)
         const summary = item.description.slice(0, 300) || title
 
-        const [threadsContent, xContent] = await Promise.all([
-          summarizeNewsToPost(title, summary),
-          summarizeNewsToXPost(title, summary),
-        ])
+        // 同時呼び出しはレート制限に当たるため順番に生成
+        const threadsContent = await summarizeNewsToPost(title, summary)
+        const xContent = await summarizeNewsToXPost(title, summary)
 
         await Promise.all([
           createPost({
