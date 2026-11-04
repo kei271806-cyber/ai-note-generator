@@ -112,8 +112,12 @@ export default function QueuePage() {
     setRefillLog(['AIニュース取得中...'])
     try {
       const res = await fetch('/api/news/fetch', { method: 'POST' })
-      const data = await res.json()
-      if (!res.ok) {
+      const text = await res.text()
+      let data: { log?: string[]; saved?: number; error?: string } | null = null
+      try { data = JSON.parse(text) } catch { data = null }
+      if (!data) {
+        setRefillLog([`エラー: HTTP ${res.status}（${res.status === 504 ? 'タイムアウト' : 'JSON以外の応答'}）`, text.slice(0, 200)])
+      } else if (!res.ok) {
         setRefillLog([`エラー: ${data.error ?? `HTTP ${res.status}`}`])
       } else {
         setRefillLog([...(data.log ?? []), `ニュース保存数: ${data.saved ?? 0}`])

@@ -1,4 +1,4 @@
-import { summarizeNewsToPost, summarizeNewsToXPost } from '@/lib/ai/gemini'
+import { summarizeNewsToPosts } from '@/lib/ai/gemini'
 import { createPost, existsBySourceId, generateId } from '@/lib/notion/posts'
 
 const NEWS_SOURCES = [
@@ -19,10 +19,10 @@ const NEWS_SOURCES = [
   },
 ]
 
-// Gemini無料枠（5回/分）に収めるため、1回の実行で新規生成するのは最大この件数まで
-const MAX_NEW_PER_RUN = 3
-// Vercel の maxDuration(300秒) より前に打ち切る
-const TIME_BUDGET_MS = 240_000
+// 1回の実行で新規生成するのは最大この件数まで（ニュース1件 = Gemini 1回）
+const MAX_NEW_PER_RUN = 2
+// Vercel の実行時間上限（60秒）より前に必ず返す
+const TIME_BUDGET_MS = 45_000
 
 interface RSSItem {
   title: string
@@ -78,8 +78,13 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
   const log: string[] = []
   let saved = 0
   const startedAt = Date.now()
+  const deadline = startedAt + TIME_BUDGET_MS
 
   for (const source of NEWS_SOURCES) {
+    if (Date.now() > deadline) {
+      log.push(`[${source.name}] スキップ（時間切れ・次回に回します）`)
+      continue
+    }
     if (saved >= MAX_NEW_PER_RUN) {
       log.push(`[${source.name}] スキップ（今回の上限${MAX_NEW_PER_RUN}件に到達）`)
       continue
@@ -89,7 +94,7 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
     try {
       const res = await fetch(source.url, {
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; RSS reader)' },
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(5000),
       })
       if (!res.ok) {
         log.push(`[${source.name}] HTTP ${res.status}`)
@@ -105,7 +110,7 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
 
       for (const item of items) {
         if (saved >= MAX_NEW_PER_RUN) break
-        if (Date.now() - startedAt > TIME_BUDGET_MS) {
+        if (Date.now() + 15_000 > deadline) {
           log.push('  時間切れのため残りは次回に回します')
           break
         }
@@ -120,9 +125,7 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
         const title = cleanTitle(item.title)
         const summary = item.description.slice(0, 300) || title
 
-        // 同時呼び出しはレート制限に当たるため順番に生成
-        const threadsContent = await summarizeNewsToPost(title, summary)
-        const xContent = await summarizeNewsToXPost(title, summary)
+        const { threads: threadsContent, x: xContent } = await summarizeNewsToPosts(title, summary, deadline)
 
         await Promise.all([
           createPost({

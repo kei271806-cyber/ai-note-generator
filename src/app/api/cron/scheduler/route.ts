@@ -3,7 +3,7 @@ import { runRefillWorker } from '@/lib/buffer/scheduler'
 import { runNewsFetchWorker } from '@/lib/news/fetcher'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 300
+export const maxDuration = 60
 
 export async function GET(req: NextRequest) {
   const auth = req.headers.get('authorization')
