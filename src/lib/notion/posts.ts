@@ -1,7 +1,23 @@
 import { Client } from '@notionhq/client'
 import type { XPost, PostStatus, SourceType, QueueBalance, Platform } from '@/types'
+import { extractBodyText } from '@/lib/notion/content-fallback'
 
-const notion = new Client({ auth: process.env.NOTION_API_KEY })
+const notion = new Client({ auth: process.env.NOTION_API_KEY, timeoutMs: 15000 })
+
+async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastErr: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn()
+    } catch (err) {
+      lastErr = err
+      if (i < attempts - 1) {
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** i))
+      }
+    }
+  }
+  throw lastErr
+}
 
 function getDbId(): string {
   const id = process.env.NOTION_POSTS_DB_ID
@@ -76,7 +92,7 @@ export async function getPosts({
     conditions.length === 1 ? conditions[0] :
     { and: conditions }
 
-  const response = await notion.databases.query({
+  const response = await withRetry(() => notion.databases.query({
     database_id: getDbId(),
     filter,
     sorts: [
@@ -84,7 +100,7 @@ export async function getPosts({
       { timestamp: 'created_time', direction: 'descending' },
     ],
     page_size: limit,
-  })
+  }))
 
   return response.results.map(notionPageToPost)
 }
@@ -148,10 +164,53 @@ export async function cleanupOldDrafts(max: number = MAX_DRAFT_POSTS): Promise<n
   return excess
 }
 
+// 重複防止つきリトライ（行の作成用）
+// ・source_id が空ならリトライしない（重複を判定できないため1回だけ試行）
+// ・2回目以降は作成前に同じ source_id の行を探し、あれば作成せずその行を返す
+//   （1回目がNotion側で成功していたのに応答がタイムアウトした場合の二重作成を防ぐ）
+export async function createWithDedupRetry<T>(
+  sourceId: string | undefined,
+  create: () => Promise<T>,
+  findExisting: (sourceId: string) => Promise<T | null>,
+  attempts = 3,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))
+): Promise<T> {
+  if (!sourceId || sourceId.trim() === '') return create()
+  let lastErr: unknown
+  for (let i = 0; i < attempts; i++) {
+    if (i > 0) {
+      const existing = await findExisting(sourceId)
+      if (existing) return existing
+    }
+    try {
+      return await create()
+    } catch (err) {
+      lastErr = err
+      if (i < attempts - 1) await sleep(1000 * 2 ** i)
+    }
+  }
+  throw lastErr
+}
+
+// source_id が一致する行を1件返す（なければ null）
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function findPageBySourceId(sourceId: string): Promise<any | null> {
+  const response = await withRetry(() => notion.databases.query({
+    database_id: getDbId(),
+    filter: {
+      property: 'source_id',
+      rich_text: { equals: sourceId },
+    },
+    page_size: 1,
+  }))
+  return response.results[0] ?? null
+}
+
 export async function createPost(
   data: Omit<XPost, 'notion_page_id' | 'created_at'>
 ): Promise<XPost> {
-  const page = await notion.pages.create({
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const page = await createWithDedupRetry<any>(data.source_id, () => notion.pages.create({
     parent: { database_id: getDbId() },
     properties: {
       id: { title: [{ type: 'text', text: { content: data.id } }] },
@@ -165,7 +224,7 @@ export async function createPost(
       status: { select: { name: data.status } },
       ...(data.platform ? { platform: { select: { name: data.platform } } } : {}),
     },
-  })
+  }), findPageBySourceId)
 
   return notionPageToPost(page)
 }
@@ -198,18 +257,18 @@ export async function updatePostStatus(
     properties['error_message'] = { rich_text: [{ type: 'text', text: { content: extra.error_message.slice(0, 1900) } }] }
   }
 
-  await notion.pages.update({ page_id: pageId, properties })
+  await withRetry(() => notion.pages.update({ page_id: pageId, properties }))
 }
 
 export async function existsBySourceId(sourceId: string): Promise<boolean> {
-  const response = await notion.databases.query({
+  const response = await withRetry(() => notion.databases.query({
     database_id: getDbId(),
     filter: {
       property: 'source_id',
       rich_text: { equals: sourceId },
     },
     page_size: 1,
-  })
+  }))
   return response.results.length > 0
 }
 
@@ -236,6 +295,24 @@ export async function updatePost(
     properties['source_type'] = { select: { name: data.source_type } }
   }
 
-  const page = await notion.pages.update({ page_id: pageId, properties })
+  const page = await withRetry(() => notion.pages.update({ page_id: pageId, properties }))
   return notionPageToPost(page)
+}
+
+// ページ本文（ブロック）のテキストを改行でつないで返す（段落・見出し・箇条書き）。
+// content プロパティが空の行のフォールバック用（外部AIが本文をブロックに書いた場合）
+export async function getPageBodyText(pageId: string): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const blocks: any[] = []
+  let cursor: string | undefined
+  do {
+    const res = await withRetry(() => notion.blocks.children.list({
+      block_id: pageId,
+      start_cursor: cursor,
+      page_size: 100,
+    }))
+    blocks.push(...res.results)
+    cursor = res.has_more ? (res.next_cursor ?? undefined) : undefined
+  } while (cursor)
+  return extractBodyText(blocks)
 }
