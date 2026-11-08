@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getPosts, createPost, generateId } from '@/lib/notion/posts'
+import { getPosts, createPost, generateId, fillEmptyContentFromPageBody } from '@/lib/notion/posts'
 import type { PostStatus, SourceType } from '@/types'
 
 export const dynamic = 'force-dynamic'
@@ -15,7 +15,8 @@ export async function GET(req: NextRequest) {
       : undefined
 
     const posts = await getPosts({ status: status ?? undefined, sourceTypes, limit })
-    return NextResponse.json(posts)
+    // content が空の行（Muse 登録分など）はページ本文で補って表示する
+    return NextResponse.json(await fillEmptyContentFromPageBody(posts))
   } catch (error) {
     console.error('[GET /api/posts]', error)
     return NextResponse.json({ error: '取得に失敗しました' }, { status: 500 })

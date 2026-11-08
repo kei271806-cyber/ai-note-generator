@@ -45,6 +45,9 @@ export interface XPost {
   created_at: string
   notion_page_id: string
   platform: Platform
+  // 本文の出どころ（画面表示用。Notionには書き込まない）
+  // property: content プロパティ / page_body: ページ本文で補完 / empty: どちらも空
+  content_source?: 'property' | 'page_body' | 'empty'
 }
 
 export interface MemoConvertRequest {

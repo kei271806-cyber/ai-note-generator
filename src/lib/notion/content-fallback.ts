@@ -44,7 +44,19 @@ export function extractBodyText(blocks: any[]): string {
     if (b.type === 'bulleted_list_item') lines.push(`・${text}`)
     else lines.push(text)
   }
-  return lines.join('\n').trim()
+  return normalizeBodyText(lines.join('\n'))
+}
+
+// 本文の整形：改行（段落区切り）は保持し、次だけを整える
+// ・CRLF → LF、各行末の空白を除去
+// ・3行以上続く空行を1つの空行にまとめる
+// ・先頭と末尾の空白・空行を除去
+export function normalizeBodyText(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t\u3000]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 export type ResolvedContent =

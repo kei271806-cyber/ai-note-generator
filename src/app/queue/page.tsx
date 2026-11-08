@@ -327,9 +327,20 @@ export default function QueuePage() {
                 <span style={{ fontSize: '0.75rem', color: '#9ca3af' }}>優先度: {post.priority}</span>
               </div>
 
-              <p style={{ margin: '0 0 0.75rem', whiteSpace: 'pre-line', fontSize: '0.9rem', lineHeight: 1.6 }}>
-                {post.content}
-              </p>
+              {post.content_source === 'page_body' && (
+                <p style={{ margin: '0 0 0.25rem', fontSize: '0.7rem', color: '#6b7280' }}>
+                  ※ content が空のため、ページ本文から表示しています
+                </p>
+              )}
+              {post.content_source === 'empty' ? (
+                <p style={{ margin: '0 0 0.75rem', fontSize: '0.85rem', color: '#b91c1c' }}>
+                  ⚠ 本文がありません（content・ページ本文ともに空）。承認しても Buffer には送られず failed になります
+                </p>
+              ) : (
+                <p style={{ margin: '0 0 0.75rem', whiteSpace: 'pre-line', fontSize: '0.9rem', lineHeight: 1.6 }}>
+                  {post.content}
+                </p>
+              )}
 
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 {post.status === 'draft' && (

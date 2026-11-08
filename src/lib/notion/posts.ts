@@ -1,6 +1,6 @@
 import { Client } from '@notionhq/client'
 import type { XPost, PostStatus, SourceType, QueueBalance, Platform } from '@/types'
-import { extractBodyText } from '@/lib/notion/content-fallback'
+import { extractBodyText, isContentEmpty } from '@/lib/notion/content-fallback'
 
 const notion = new Client({ auth: process.env.NOTION_API_KEY, timeoutMs: 15000 })
 
@@ -315,4 +315,36 @@ export async function getPageBodyText(pageId: string): Promise<string> {
     cursor = res.has_more ? (res.next_cursor ?? undefined) : undefined
   } while (cursor)
   return extractBodyText(blocks)
+}
+
+// 一覧表示用：content が空の行だけ、ページ本文を取得して content を補う。
+// content が入っている行は一切変更しない（content_source='property' を付けるだけ）。
+// Notion API のレート制限（毎秒3回程度）に合わせて同時取得数を絞る。
+export async function fillEmptyContentFromPageBody(
+  posts: XPost[],
+  fetchPageBody: (pageId: string) => Promise<string> = getPageBodyText,
+  concurrency = 3
+): Promise<XPost[]> {
+  const result: XPost[] = posts.map((p) => ({
+    ...p,
+    content_source: isContentEmpty(p.content) ? 'empty' : 'property',
+  }))
+  const targets = result.filter((p) => p.content_source === 'empty')
+  let next = 0
+  const worker = async () => {
+    while (next < targets.length) {
+      const post = targets[next++]
+      try {
+        const body = await fetchPageBody(post.notion_page_id)
+        if (!isContentEmpty(body)) {
+          post.content = body
+          post.content_source = 'page_body'
+        }
+      } catch (err) {
+        console.error('[fillEmptyContentFromPageBody]', post.id, err instanceof Error ? err.message : err)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, worker))
+  return result
 }

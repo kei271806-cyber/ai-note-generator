@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { refillOne, type RefillDeps } from '@/lib/buffer/scheduler'
 import { addToBuffer } from '@/lib/buffer/client'
 import { extractBodyText } from '@/lib/notion/content-fallback'
-import { createWithDedupRetry } from '@/lib/notion/posts'
+import { createWithDedupRetry, fillEmptyContentFromPageBody } from '@/lib/notion/posts'
+import { normalizeBodyText } from '@/lib/notion/content-fallback'
 import type { XPost } from '@/types'
 
 // ダミー値（本物のキーではない）
@@ -172,4 +173,29 @@ test('作成リトライ: source_id が空 → リトライせず1回の失敗�
       /timeout/)
     assert.equal(creates, 1); assert.equal(finds, 0)
   }
+})
+
+// ---- 確認・承認画面用：一覧の content 補完 ----
+test('一覧補完: content ありは変更せず、空の行だけページ本文で補い、両方空は empty', async () => {
+  const mk = (id: string, content: string) => ({ ...makePost(content), id, notion_page_id: `page_${id}` })
+  const bodies: Record<string, string> = { page_b: '本文B1\n本文B2', page_c: '' }
+  const fetched: string[] = []
+  const out = await fillEmptyContentFromPageBody(
+    [mk('a', 'Geminiの本文'), mk('b', ''), mk('c', '')],
+    async (pid) => { fetched.push(pid); return bodies[pid] ?? '' }
+  )
+  assert.deepEqual(fetched.sort(), ['page_b', 'page_c'])   // content ありの行は本文ブロックを読まない
+  assert.equal(out[0].content, 'Geminiの本文'); assert.equal(out[0].content_source, 'property')
+  assert.equal(out[1].content, '本文B1\n本文B2'); assert.equal(out[1].content_source, 'page_body')
+  assert.equal(out[2].content, ''); assert.equal(out[2].content_source, 'empty')
+})
+
+test('一覧補完: ページ本文の取得に失敗しても一覧全体は返す（その行は empty）', async () => {
+  const out = await fillEmptyContentFromPageBody([makePost('')], async () => { throw new Error('notion down') })
+  assert.equal(out.length, 1); assert.equal(out[0].content_source, 'empty')
+})
+
+test('本文の整形: 段落の改行は保持し、前後の空白と3行以上の空行だけ整える', () => {
+  assert.equal(normalizeBodyText('\n\n 一段落目  \n二段落目\n\n\n\n三段落目\u3000\r\n\n'), '一段落目\n二段落目\n\n三段落目')
+  assert.equal(normalizeBodyText('A\nB\n\nC'), 'A\nB\n\nC')
 })
