@@ -1,4 +1,4 @@
-import { summarizeNewsToPosts } from '@/lib/ai/gemini'
+import { summarizeNewsToXPost } from '@/lib/ai/gemini'
 import { createPost, existsBySourceId, generateId } from '@/lib/notion/posts'
 
 const NEWS_SOURCES = [
@@ -19,8 +19,9 @@ const NEWS_SOURCES = [
   },
 ]
 
+// X用のAIニュース投稿だけを生成する（Threads用は Muse が担当）
 // 1回の実行で新規生成するのは最大この件数まで（ニュース1件 = Gemini 1回）
-const MAX_NEW_PER_RUN = 2
+const MAX_NEW_PER_RUN = 3
 // Vercel の実行時間上限（60秒）より前に必ず返す
 const TIME_BUDGET_MS = 45_000
 
@@ -115,7 +116,8 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
           break
         }
         try {
-        const sourceId = item.link
+        // X用の行は source_id にリンク + "__x" を入れている（過去分と同じ形式）
+        const sourceId = `${item.link}__x`
 
         if (await existsBySourceId(sourceId)) {
           log.push(`  スキップ（保存済み）: ${cleanTitle(item.title).slice(0, 40)}`)
@@ -125,32 +127,20 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
         const title = cleanTitle(item.title)
         const summary = item.description.slice(0, 300) || title
 
-        const { threads: threadsContent, x: xContent } = await summarizeNewsToPosts(title, summary, deadline)
+        const xContent = await summarizeNewsToXPost(title, summary, deadline)
 
-        await Promise.all([
-          createPost({
-            id: generateId(),
-            content: threadsContent,
-            source_type: 'ai_news',
-            source_id: sourceId,
-            post_type: 'AIニュース解説',
-            priority: 6,
-            status: 'draft',
-            platform: 'threads',
-          }),
-          createPost({
-            id: generateId(),
-            content: xContent,
-            source_type: 'ai_news',
-            source_id: `${sourceId}__x`,
-            post_type: 'AIニュース解説',
-            priority: 6,
-            status: 'draft',
-            platform: 'x',
-          }),
-        ])
+        await createPost({
+          id: generateId(),
+          content: xContent,
+          source_type: 'ai_news',
+          source_id: sourceId,
+          post_type: 'AIニュース解説',
+          priority: 6,
+          status: 'draft',
+          platform: 'x',
+        })
 
-        log.push(`  ✓ 保存: ${title.slice(0, 40)}`)
+        log.push(`  ✓ 保存(X): ${title.slice(0, 40)}`)
         saved++
         } catch (itemErr) {
           const m = itemErr instanceof Error ? itemErr.message : String(itemErr)
@@ -163,6 +153,6 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
     }
   }
 
-  console.log('[news] saved=' + saved + '\n' + log.join('\n'))
+  console.log('[news] X saved=' + saved + '\n' + log.join('\n'))
   return { saved, log }
 }

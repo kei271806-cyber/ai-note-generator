@@ -1,5 +1,4 @@
 import { GoogleGenerativeAI } from '@google/generative-ai'
-import { buildNewsToPostPrompt } from './prompts/news-to-post'
 import { buildNewsToXPostPrompt } from './prompts/news-to-x-post'
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? '')
@@ -22,7 +21,7 @@ function retryDelayMs(message: string, attempt: number): number | null {
  * deadline（epoch ms）を超える待機はせず、その時点のエラーをそのまま投げる。
  * Vercel の実行時間上限で関数ごと落ちるのを防ぐため。
  */
-async function generateJson(prompt: string, deadline: number): Promise<string> {
+async function generateText(prompt: string, deadline: number): Promise<string> {
   for (let attempt = 1; ; attempt++) {
     try {
       // 1回の呼び出しも締め切りまでに打ち切る（最低5秒は待つ）
@@ -31,7 +30,6 @@ async function generateJson(prompt: string, deadline: number): Promise<string> {
         {
           model: 'gemini-2.5-flash',
           generationConfig: {
-            responseMimeType: 'application/json',
             // 短い投稿文なので思考(thinking)は不要。応答時間を短縮する
             thinkingConfig: { thinkingBudget: 0 },
           } as Record<string, unknown>,
@@ -39,7 +37,9 @@ async function generateJson(prompt: string, deadline: number): Promise<string> {
         { timeout }
       )
       const result = await model.generateContent(prompt)
-      return result.response.text().trim()
+      const text = result.response.text().trim()
+      if (!text) throw new Error('Geminiの応答が空でした')
+      return text
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
       const delay = retryDelayMs(msg, attempt)
@@ -54,35 +54,13 @@ async function generateJson(prompt: string, deadline: number): Promise<string> {
 }
 
 /**
- * 1回のGemini呼び出しで Threads用・X用 の2投稿をまとめて生成する
- * （無料枠 5回/分 に対して、ニュース1件 = 1回で済ませる）
+ * AIニュースから X 用の投稿文を生成する
+ * （Threads 用は Muse が担当するため、ここでは生成しない）
  */
-export async function summarizeNewsToPosts(
+export async function summarizeNewsToXPost(
   title: string,
   summary: string,
   deadline: number
-): Promise<{ threads: string; x: string }> {
-  const prompt = `以下の【依頼1】【依頼2】をそれぞれ実行し、結果を次のJSON形式だけで出力してください。
-{"threads": "依頼1の投稿文", "x": "依頼2の投稿文"}
-各依頼にある「投稿文のみ出力」は、各値に投稿文だけを入れるという意味です。説明・コードブロックは不要です。
-
-【依頼1】
-${buildNewsToPostPrompt(title, summary)}
-
-【依頼2】
-${buildNewsToXPostPrompt(title, summary)}`
-
-  const text = await generateJson(prompt, deadline)
-  const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '')
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(cleaned)
-  } catch {
-    throw new Error(`Geminiの応答がJSONではありません: ${text.slice(0, 80)}`)
-  }
-  const obj = parsed as { threads?: unknown; x?: unknown }
-  if (typeof obj.threads !== 'string' || typeof obj.x !== 'string' || !obj.threads.trim() || !obj.x.trim()) {
-    throw new Error(`Geminiの応答に threads/x がありません: ${text.slice(0, 80)}`)
-  }
-  return { threads: obj.threads.trim(), x: obj.x.trim() }
+): Promise<string> {
+  return generateText(buildNewsToXPostPrompt(title, summary), deadline)
 }

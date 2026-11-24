@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { runRefillWorker } from '@/lib/buffer/scheduler'
-import { runNewsFetchWorker } from '@/lib/news/fetcher'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -15,22 +14,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
+  // AIニュース生成は /api/cron/news に分離（同時実行でNotionのレート制限・時間切れになるため）
   try {
-    const [newsResult, refillResult] = await Promise.allSettled([
-      runNewsFetchWorker(),
-      runRefillWorker(),
-    ])
-
-    const news = newsResult.status === 'fulfilled' ? newsResult.value : { error: String(newsResult.reason) }
-    console.log('[cron/scheduler] news:', JSON.stringify(news))
-    if (refillResult.status === 'rejected') console.error('[cron/scheduler] refill error:', refillResult.reason)
-
-    return NextResponse.json({
-      ok: newsResult.status === 'fulfilled' && refillResult.status === 'fulfilled',
-      timestamp: new Date().toISOString(),
-      news,
-      refill: refillResult.status === 'fulfilled' ? refillResult.value : { error: String(refillResult.reason) },
-    })
+    const refill = await runRefillWorker()
+    return NextResponse.json({ ok: true, timestamp: new Date().toISOString(), refill })
   } catch (error) {
     console.error('[GET /api/cron/scheduler]', error)
     return NextResponse.json({ error: 'スケジューラ実行に失敗しました' }, { status: 500 })
