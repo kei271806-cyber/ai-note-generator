@@ -1,7 +1,7 @@
 {
   "crons": [
     {
-      "path": "/api/cron?channelId=my-channel",
+      "path": "/api/cron?channelId=ai-fukugyou",
       "schedule": "0 1 * * *"
     },
     {
