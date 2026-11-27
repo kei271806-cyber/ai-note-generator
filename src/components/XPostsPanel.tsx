@@ -11,9 +11,10 @@ import styles from "./XPostsPanel.module.css";
 interface XPostsPanelProps {
   articleBody: string;
   articleId?: string;
+  articleTitle?: string;
 }
 
-export default function XPostsPanel({ articleBody, articleId }: XPostsPanelProps) {
+export default function XPostsPanel({ articleBody, articleId, articleTitle }: XPostsPanelProps) {
   const [post, setPost]           = useState<string>("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError]         = useState("");
@@ -35,6 +36,7 @@ export default function XPostsPanel({ articleBody, articleId }: XPostsPanelProps
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           article: articleBody,
+          title: articleTitle ?? "",
           noteUrl: noteUrl.trim(),
         }),
       });
