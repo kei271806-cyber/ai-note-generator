@@ -70,7 +70,7 @@ export default function XPostsPanel({ articleBody, articleId }: XPostsPanelProps
           source_type: "article",
           source_id: articleId,
           post_type: "短文",
-          priority: 5,
+          priority: 7,
           status: "draft",
           platform: "threads",
         }),

@@ -31,7 +31,7 @@ export function buildMemoToPostPrompt(
 【トーンガイド】${TONE_GUIDE[postType]}${newsExtra}
 
 【絶対ルール】
-- 140〜200字程度
+- 140〜200字程度（絶対に500字を超えない）
 - 箇条書き禁止。散文で書く
 - 「〜です。〜ます。」の硬い文体禁止
 - 「重要です」「注目です」「革命的」などの煽り禁止

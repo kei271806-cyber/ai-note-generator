@@ -1,23 +1,14 @@
-import Anthropic from '@anthropic-ai/sdk'
+import { GoogleGenerativeAI } from '@google/generative-ai'
 import { buildMemoToPostPrompt } from './prompts/memo-to-post'
 import { buildMemoToXPostPrompt } from './prompts/memo-to-x-post'
 import type { PostType, SourceType } from '@/types'
 
-const client = new Anthropic({
-  apiKey: (process.env.ANTHROPIC_API_KEY ?? '').trim(),
-})
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!)
 
 async function generate(prompt: string): Promise<string> {
-  const response = await client.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 500,
-    messages: [{ role: 'user', content: prompt }],
-  })
-  return response.content
-    .filter((b) => b.type === 'text')
-    .map((b) => b.text)
-    .join('')
-    .trim()
+  const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' })
+  const result = await model.generateContent(prompt)
+  return result.response.text().trim()
 }
 
 export async function convertMemoToPost(
