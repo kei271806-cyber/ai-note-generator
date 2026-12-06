@@ -3,22 +3,6 @@
     {
       "path": "/api/cron?channelId=ai-fukugyou",
       "schedule": "0 1 * * *"
-    },
-    {
-      "path": "/api/cron/scheduler",
-      "schedule": "0 3 * * *"
-    },
-    {
-      "path": "/api/cron/news?slot=morning",
-      "schedule": "0 0 * * *"
-    },
-    {
-      "path": "/api/cron/news?slot=afternoon",
-      "schedule": "0 6 * * *"
-    },
-    {
-      "path": "/api/cron/news?slot=night",
-      "schedule": "0 12 * * *"
     }
   ]
 }

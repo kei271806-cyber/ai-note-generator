@@ -1,0 +1,80 @@
+# 本番（Vercel）の定時処理を GitHub Actions から呼び出す
+# ・Vercel の旧方式の定時実行（Cron Jobs）が 11/11 頃から本番を呼ばなくなったための置き換え
+# ・X 用 AIニュース生成（/api/cron/news）を 1日3回、Buffer 補充（/api/cron/scheduler）を 1日1回
+# ・認証には Vercel と同じ CRON_SECRET を使う（リポジトリの Secrets に登録）
+# ・このリポジトリは公開のため、ログには件数とエラーだけを出し、投稿の中身や ID は出さない
+# ・GitHub の定時実行は混雑時に数分〜数十分遅れることがある
+
+name: Scheduled jobs
+
+on:
+  schedule:
+    - cron: "7 0 * * *"    # 09:07 JST  AIニュース生成（朝）
+    - cron: "7 6 * * *"    # 15:07 JST  AIニュース生成（昼）
+    - cron: "7 12 * * *"   # 21:07 JST  AIニュース生成（夜）
+    - cron: "40 3 * * *"   # 12:40 JST  Buffer 補充（Muse の登録 12:00 台より後）
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "実行する処理"
+        required: true
+        default: news
+        type: choice
+        options:
+          - news
+          - scheduler
+
+concurrency:
+  group: scheduled-jobs-${{ github.event.schedule || github.event.inputs.job }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  call:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE_URL: https://ai-note-generator-silk.vercel.app
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: 呼び出し先を決める
+        id: target
+        run: |
+          case "${{ github.event.schedule }}" in
+            "7 0 * * *")  echo "path=/api/cron/news?slot=morning"   >> "$GITHUB_OUTPUT" ;;
+            "7 6 * * *")  echo "path=/api/cron/news?slot=afternoon" >> "$GITHUB_OUTPUT" ;;
+            "7 12 * * *") echo "path=/api/cron/news?slot=night"     >> "$GITHUB_OUTPUT" ;;
+            "40 3 * * *") echo "path=/api/cron/scheduler"           >> "$GITHUB_OUTPUT" ;;
+            *)
+              if [ "${{ github.event.inputs.job }}" = "scheduler" ]; then
+                echo "path=/api/cron/scheduler" >> "$GITHUB_OUTPUT"
+              else
+                echo "path=/api/cron/news?slot=manual" >> "$GITHUB_OUTPUT"
+              fi ;;
+          esac
+
+      - name: 本番の処理を呼び出す
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::リポジトリの Secrets に CRON_SECRET が登録されていません"
+            exit 1
+          fi
+          url="$BASE_URL${{ steps.target.outputs.path }}"
+          echo "呼び出し: ${{ steps.target.outputs.path }}"
+          code=$(curl -sS -o body.json -w '%{http_code}' --max-time 120 \
+            -H "Authorization: Bearer $CRON_SECRET" "$url") || { echo "::error::接続に失敗しました"; exit 1; }
+          echo "HTTP $code"
+          # 件数・成否・エラーだけを表示（公開リポジトリのため本文や ID は出さない）
+          jq -r '
+            "ok: \(.ok // "-")",
+            (if has("saved") then "生成した X 用の下書き: \(.saved) 件" else empty end),
+            (if .refill.refilled != null then "Buffer に補充: \(.refill.refilled) 件" else empty end),
+            (if .error then "エラー: \(.error)" else empty end),
+            ((.log // .refill.log // [])[] | select(test("エラー|失敗|スキップ: BUFFER|HTTP [0-9]")) | "  \(.)")
+          ' body.json 2>/dev/null || echo "（JSON 以外の応答）"
+          if [ "$code" != "200" ] || [ "$(jq -r '.ok' body.json 2>/dev/null)" = "false" ]; then
+            echo "::error::本番の処理が失敗しました（HTTP $code）"
+            exit 1
+          fi
