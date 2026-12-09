@@ -115,16 +115,24 @@ export async function getUnwrittenArticle(dbId: string): Promise<Article | null>
 // 3. 過去のテーマ一覧を取得（重複チェック用）
 // ─────────────────────────────────────────────────
 export async function getPastThemes(dbId: string): Promise<string[]> {
+  // 作成日の新しい順で全件取得（重複チェックは全履歴に対して行う）
   try {
-    const response = await notion.databases.query({
-      database_id: dbId,
-      page_size: 100, // 過去100件のテーマをチェック
-    });
-
-    return response.results
-      .map(pageToArticle)
-      .map((a) => a.title)
-      .filter(Boolean);
+    const titles: string[] = [];
+    let cursor: string | undefined = undefined;
+    for (let i = 0; i < 20; i++) {
+      const response: any = await notion.databases.query({
+        database_id: dbId,
+        page_size: 100,
+        sorts: [{ timestamp: "created_time", direction: "descending" }],
+        ...(cursor ? { start_cursor: cursor } : {}),
+      });
+      titles.push(
+        ...response.results.map(pageToArticle).map((a: Article) => a.title).filter(Boolean)
+      );
+      if (!response.has_more || !response.next_cursor) break;
+      cursor = response.next_cursor;
+    }
+    return titles;
   } catch (error) {
     console.error("[Notion] getPastThemes エラー:", error);
     throw error;
