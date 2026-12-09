@@ -103,9 +103,23 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
       }
 
       const xml = await res.text()
-      const items = parseRSS(xml)
+      const allItems = parseRSS(xml)
+      const items = allItems
         .filter((item) => isRecent(item.pubDate))
         .slice(0, source.maxItems)
+
+      // 調査用：取得元が何を返したかを記録する（本番でだけ記事が0件になる原因の切り分け）
+      // 0件のときだけ応答の冒頭も出す（HTMLの確認画面などが返っていないかを見るため）
+      const latest = allItems.map((i) => i.pubDate).filter(Boolean)
+        .map((d) => new Date(d)).filter((d) => !isNaN(d.getTime()))
+        .sort((a, b) => b.getTime() - a.getTime())[0]
+      log.push(
+        `[${source.name}] 診断: HTTP ${res.status} / ${res.headers.get('content-type') ?? '-'} / ${xml.length}文字 / ` +
+        `記事${allItems.length}件 / 最新 ${latest ? latest.toISOString() : '-'}`
+      )
+      if (allItems.length === 0) {
+        log.push(`[${source.name}] 診断: 応答の冒頭 ${JSON.stringify(xml.slice(0, 160))}`)
+      }
 
       log.push(`[${source.name}] ${items.length}件（直近3日）`)
 
