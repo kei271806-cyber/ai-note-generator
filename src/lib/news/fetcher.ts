@@ -96,6 +96,9 @@ export async function runNewsFetchWorker(): Promise<{ saved: number; log: string
       const res = await fetch(source.url, {
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; RSS reader)' },
         signal: AbortSignal.timeout(5000),
+        // Next.js のデータキャッシュを使わず毎回取得する。
+        // 指定がないと Vercel 上で取得結果が保存され、11/8 時点の古い RSS が使い回されていた
+        cache: 'no-store',
       })
       if (!res.ok) {
         log.push(`[${source.name}] HTTP ${res.status}`)
